@@ -9,7 +9,24 @@ const {
 const { generateSubtitle, SHORT_LABELS } = require("./subtitles");
 const { kvGet, kvSet } = require("./kvCache");
 
-const fetch = require("node-fetch");
+const { fetchWithTimeout: fetch } = require("./http");
+
+// Stremio waits on every addon before it settles the stream list, so a
+// handler must always answer quickly — even when upstreams are slow.
+const HANDLER_DEADLINE_MS = 9000;
+
+function withDeadline(label, emptyResult, handler) {
+  return (args) => {
+    let timer;
+    const deadline = new Promise((resolve) => {
+      timer = setTimeout(() => {
+        console.warn(`[${label}] Deadline hit for ${args.id}, answering empty`);
+        resolve(emptyResult);
+      }, HANDLER_DEADLINE_MS);
+    });
+    return Promise.race([handler(args), deadline]).finally(() => clearTimeout(timer));
+  };
+}
 
 // IMDB ID → AFL slug map (built by scrape-all-shows.js, updated weekly)
 let imdbIds = {};
@@ -22,7 +39,7 @@ try {
  * ═══════════════════════════════════════════════════ */
 const manifest = {
   id: "community.animefiller",
-  version: "1.2.2",
+  version: "1.2.3",
   name: "Anime Filler Checker",
   description:
     "Detects filler, canon, mixed, and anime-canon episodes for anime series. " +
@@ -131,7 +148,7 @@ async function resolveAnimeNameFromKitsu(kitsuId) {
   }
   cacheMiss(`kitsu:${kitsuId}`);
   try {
-    const res = await fetch(`https://kitsu.io/api/edge/anime/${kitsuId}`);
+    const res = await fetch(`https://kitsu.app/api/edge/anime/${encodeURIComponent(kitsuId)}`);
     if (res.ok) {
       const json = await res.json();
       const name =
@@ -288,7 +305,7 @@ async function resolveAbsoluteEpisode(seriesId, season, episode) {
 /* ═══════════════════════════════════════════════════
  *  SUBTITLES HANDLER
  * ═══════════════════════════════════════════════════ */
-builder.defineSubtitlesHandler(async ({ type, id, config }) => {
+builder.defineSubtitlesHandler(withDeadline("SUBTITLES", { subtitles: [] }, async ({ type, id, config }) => {
   if (MAINTENANCE_MODE) return { subtitles: [] };
   if (type !== "series") return { subtitles: [] };
 
@@ -344,7 +361,7 @@ builder.defineSubtitlesHandler(async ({ type, id, config }) => {
     console.error(`[SUBTITLES] Error for ${id}:`, err.message);
     return { subtitles: [] };
   }
-});
+}));
 
 /* ═══════════════════════════════════════════════════
  *  STREAM HANDLER — Filler status badge in stream list
@@ -358,7 +375,7 @@ const STREAM_LABELS = {
   unknown:    "❓ UNKNOWN — No filler data available",
 };
 
-builder.defineStreamHandler(async ({ type, id, config }) => {
+builder.defineStreamHandler(withDeadline("STREAM", { streams: [] }, async ({ type, id, config }) => {
   if (MAINTENANCE_MODE) return {
     streams: [{
       name: "🚧 ADDON DISABLED",
@@ -419,7 +436,7 @@ builder.defineStreamHandler(async ({ type, id, config }) => {
     console.error(`[STREAM] Error for ${id}:`, err.message);
     return { streams: [] };
   }
-});
+}));
 
 module.exports = builder;
 module.exports.MAINTENANCE_MODE = MAINTENANCE_MODE;

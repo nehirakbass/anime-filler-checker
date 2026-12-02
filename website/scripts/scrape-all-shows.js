@@ -22,6 +22,8 @@ const LIB_DIR = path.join(__dirname, "../api/stremio/lib");
 const COMPLETED_PATH = path.join(LIB_DIR, "completedAnime.json");
 const SHOWLIST_PATH = path.join(LIB_DIR, "showList.json");
 const IMDBIDS_PATH = path.join(LIB_DIR, "imdbIds.json");
+// Self-hostable addon (stremio-addon/) gets a copy of the same bundles
+const SELFHOST_LIB_DIR = path.join(__dirname, "../../stremio-addon/lib");
 // Temporary cache to avoid re-scraping AFL on Jikan failures
 const AFL_CACHE_PATH = path.join(LIB_DIR, "_afl-cache.json");
 const AFL_CACHE_MAX_AGE_MS = 23 * 60 * 60 * 1000; // 23h
@@ -322,6 +324,12 @@ async function main() {
   fs.writeFileSync(COMPLETED_PATH, JSON.stringify(completedBundle));
   fs.writeFileSync(SHOWLIST_PATH, JSON.stringify(showList));
   fs.writeFileSync(IMDBIDS_PATH, JSON.stringify(imdbIds));
+
+  // Mirror the bundles into the self-hostable addon so it can answer
+  // without live-scraping AnimeFillerList on every request.
+  for (const src of [COMPLETED_PATH, SHOWLIST_PATH, IMDBIDS_PATH]) {
+    fs.copyFileSync(src, path.join(SELFHOST_LIB_DIR, path.basename(src)));
+  }
 
   // Remove AFL cache — run is complete
   if (fs.existsSync(AFL_CACHE_PATH)) fs.unlinkSync(AFL_CACHE_PATH);

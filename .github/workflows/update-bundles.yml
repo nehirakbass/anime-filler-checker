@@ -43,3 +43,6 @@ jobs:
             website/api/stremio/lib/completedAnime.json
             website/api/stremio/lib/showList.json
             website/api/stremio/lib/imdbIds.json
+            stremio-addon/lib/completedAnime.json
+            stremio-addon/lib/showList.json
+            stremio-addon/lib/imdbIds.json

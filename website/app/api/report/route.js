@@ -52,34 +52,55 @@ async function createIssue(token, title, body) {
     },
     body: JSON.stringify({ title, body }),
   });
+  if (!res.ok) {
+    // 401 = token expired/revoked, 403/404 = token lacks Issues: write on this repo
+    console.error(`[report] GitHub issue creation failed: ${res.status} ${await res.text()}`);
+  }
   return res.ok;
 }
 
-export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+};
 
-  if (req.method === 'OPTIONS') return res.status(200).end();
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+function reply(status, payload) {
+  return Response.json(payload, { status, headers: CORS_HEADERS });
+}
 
+export async function OPTIONS() {
+  return new Response(null, { status: 200, headers: CORS_HEADERS });
+}
+
+export async function POST(request) {
   // IP rate limiting
   const ip =
-    req.headers['x-forwarded-for']?.split(',')[0]?.trim() ||
-    req.socket?.remoteAddress ||
+    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    request.headers.get('x-real-ip') ||
     'unknown';
   if (!checkRateLimit(ip)) {
-    return res.status(429).json({ error: 'Too many requests. Please wait a while.' });
+    return reply(429, { error: 'Too many requests. Please wait a while.' });
   }
 
   const token = process.env.GITHUB_TOKEN;
-  if (!token) return res.status(500).json({ error: 'Server misconfigured' });
+  if (!token) {
+    console.error('[report] GITHUB_TOKEN is not set');
+    return reply(500, { error: 'Server misconfigured' });
+  }
+
+  let payload = {};
+  try {
+    payload = await request.json();
+  } catch {
+    return reply(400, { error: 'Invalid JSON body' });
+  }
 
   const { message, email, site_url, detected_anime, browser, extension_version, name } =
-    req.body || {};
+    payload || {};
 
   if (!message || typeof message !== 'string' || message.trim().length === 0) {
-    return res.status(400).json({ error: 'Message is required' });
+    return reply(400, { error: 'Message is required' });
   }
 
   const isSiteReport = message.startsWith('[SITE REPORT]');
@@ -101,7 +122,7 @@ export default async function handler(req, res) {
   if (isSiteReport || isExtensionReport) {
     const duplicate = await findExistingIssue(token, issueTitle);
     if (duplicate) {
-      return res.status(200).json({ ok: true, duplicate: true });
+      return reply(200, { ok: true, duplicate: true });
     }
   }
 
@@ -117,7 +138,7 @@ export default async function handler(req, res) {
   ].filter(Boolean).join('\n\n');
 
   const ok = await createIssue(token, issueTitle, bodyLines);
-  if (!ok) return res.status(500).json({ error: 'Failed to create issue' });
+  if (!ok) return reply(502, { error: 'Failed to create issue' });
 
-  return res.status(200).json({ ok: true });
+  return reply(200, { ok: true });
 }

@@ -1,12 +1,28 @@
 /**
  * Anime Filler Checker — Filler data fetching & parsing
  *
- * Scrapes AnimeFillerList.com for episode filler/canon status
- * and queries Jikan (MAL) API for metadata.
+ * 3-tier lookup:
+ *   1. completedAnime.json — Full episode data for finished anime (no network)
+ *   2. showList.json       — Whitelist of every AnimeFillerList show
+ *   3. AnimeFillerList.com — Live scrape only for ongoing shows in the whitelist
+ *
+ * Bundles are regenerated weekly by website/scripts/scrape-all-shows.js.
  */
 
-const fetch = require("node-fetch");
-const { kvGet, kvSet, kvAvailable } = require("./kvCache");
+const { fetchWithTimeout: fetch } = require("./http");
+const { kvGet, kvSet } = require("./kvCache");
+
+let completedAnime, showList;
+try {
+  completedAnime = require("./completedAnime.json");
+} catch {
+  completedAnime = {};
+}
+try {
+  showList = require("./showList.json");
+} catch {
+  showList = { shows: [], __nameLookup: {} };
+}
 
 const CACHE_TTL     = 1000 * 60 * 60 * 24 * 14; // 14 days (ms, for in-memory)
 const MAL_CACHE_TTL = 1000 * 60 * 60 * 24 * 5;  // 5 days
@@ -39,61 +55,106 @@ function buildSlug(animeName) {
 /* ═══════════════════════════════════════════════════
  *  FETCH + PARSE (regex only)
  * ═══════════════════════════════════════════════════ */
+function normalizeName(name) {
+  return name
+    .toLowerCase()
+    .replace(/\s*\([\s\S]*?\)\s*/g, "")
+    .replace(/\s*(filler list|episode list|filler guide)\s*$/i, "")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+/** Find a slug in a bundle's __nameLookup (exact, then fuzzy). */
+function lookupBundle(bundle, animeName) {
+  if (!bundle || !bundle.__nameLookup) return null;
+  const norm = normalizeName(animeName);
+  if (bundle.__nameLookup[norm]) return bundle.__nameLookup[norm];
+
+  let bestSlug = null;
+  let bestScore = 0;
+  for (const [key, slug] of Object.entries(bundle.__nameLookup)) {
+    const score = similarity(norm, key);
+    if (score > bestScore) {
+      bestScore = score;
+      bestSlug = slug;
+    }
+  }
+  return bestScore >= 0.55 ? bestSlug : null;
+}
+
+function bundleToRuntime(entry) {
+  const episodes = {};
+  for (const ep of entry.episodes) {
+    episodes[ep.number] = {
+      number: ep.number,
+      title: decodeHtmlEntities(ep.title || ""),
+      type: ep.type,
+    };
+  }
+  return {
+    showTitle: entry.title,
+    episodes,
+    totalEpisodes: entry.totalEpisodes,
+    source: "bundle",
+  };
+}
+
+async function scrapeShow(slug) {
+  try {
+    const url = `https://www.animefillerlist.com/shows/${encodeURIComponent(slug)}`;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data = parseWithRegex(await res.text(), url);
+    return data && data.totalEpisodes > 0 ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchFillerData(animeName) {
   const slug = buildSlug(animeName);
   const kvKey = `afc:filler:${slug}`;
 
-  // 1. In-memory cache
+  // 0. In-memory cache
   const memCached = fillerCache.get(slug);
   if (memCached && Date.now() - memCached.ts < CACHE_TTL) {
     logCacheEvent("hit", slug);
     return memCached.data;
   }
 
-  // 2. KV (persistent across cold starts)
+  // 0.5. KV (persistent across cold starts, if configured)
   const kvCached = await kvGet(kvKey);
   if (kvCached === "__null__") {
-    // Negative cache hit — not found on AFL
     fillerCache.set(slug, { data: null, ts: Date.now() });
     return null;
   }
   if (kvCached) {
     logCacheEvent("hit", `kv:${slug}`);
-    fillerCache.set(slug, { data: kvCached, ts: Date.now() }); // warm in-memory
+    fillerCache.set(slug, { data: kvCached, ts: Date.now() });
     return kvCached;
   }
 
   logCacheEvent("miss", slug);
-  let data = null;
 
-  // 3. Fetch from AnimeFillerList
-  try {
-    const url = `https://www.animefillerlist.com/shows/${slug}`;
-    const res = await fetch(url);
-    if (res.ok) {
-      const html = await res.text();
-      data = parseWithRegex(html, url);
-      if (data && data.totalEpisodes > 0) {
-        fillerCache.set(slug, { data, ts: Date.now() });
-        await kvSet(kvKey, data, FILLER_KV_TTL);
-        return data;
-      }
-    }
-  } catch {
-    // direct slug failed
-  }
-
-  // Fallback: fuzzy search
-  data = await searchAndFetch(animeName);
-  if (data && data.totalEpisodes > 0) {
+  const remember = async (data) => {
     fillerCache.set(slug, { data, ts: Date.now() });
-    await kvSet(kvKey, data, FILLER_KV_TTL);
-  } else {
-    // Negative cache — not on AFL, don't check again for 6h
-    fillerCache.set(slug, { data: null, ts: Date.now() });
-    await kvSet(kvKey, "__null__", 60 * 60 * 6);
+    await kvSet(kvKey, data ?? "__null__", data ? FILLER_KV_TTL : 60 * 60 * 6);
+    return data;
+  };
+
+  // 1. Completed-anime bundle — no network at all
+  const completedSlug = completedAnime[slug] ? slug : lookupBundle(completedAnime, animeName);
+  if (completedSlug && completedAnime[completedSlug]) {
+    return remember(bundleToRuntime(completedAnime[completedSlug]));
   }
-  return data;
+
+  // 2. Whitelist — if the show isn't on AnimeFillerList, stop here
+  const showSlug = lookupBundle(showList, animeName);
+  if (!showSlug) return remember(null);
+
+  // 3. Live scrape for ongoing shows
+  let data = await scrapeShow(showSlug);
+  if (!data && showSlug !== slug) data = await scrapeShow(slug);
+  return remember(data);
 }
 
 /**
@@ -183,46 +244,6 @@ function parseWithRegex(html, url) {
     url,
     totalEpisodes: Object.keys(episodes).length,
   };
-}
-
-/* ═══════════════════════════════════════════════════
- *  SEARCH FALLBACK — scrape /shows index page
- * ═══════════════════════════════════════════════════ */
-async function searchAndFetch(animeName) {
-  const res = await fetch("https://www.animefillerlist.com/shows");
-  if (!res.ok) throw new Error("Could not reach AnimeFillerList");
-
-  const html = await res.text();
-  const nameNorm = animeName.toLowerCase().replace(/[^a-z0-9]/g, "");
-
-  const linkRegex =
-    /<a\s+href=["'](\/shows\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-  let best = null;
-  let bestScore = 0;
-  let match;
-
-  while ((match = linkRegex.exec(html)) !== null) {
-    const href = match[1];
-    const text = match[2].replace(/<[^>]+>/g, "").trim();
-    const textNorm = text.toLowerCase().replace(/[^a-z0-9]/g, "");
-
-    const score = similarity(nameNorm, textNorm);
-    if (score > bestScore) {
-      bestScore = score;
-      best = { href, text };
-    }
-  }
-
-  if (!best || bestScore < 0.35) {
-    throw new Error(`"${animeName}" not found on AnimeFillerList`);
-  }
-
-  const fullUrl = `https://www.animefillerlist.com${best.href}`;
-  const pageRes = await fetch(fullUrl);
-  if (!pageRes.ok) throw new Error("Show page not found");
-
-  const pageHtml = await pageRes.text();
-  return parseWithRegex(pageHtml, fullUrl);
 }
 
 /* ═══════════════════════════════════════════════════
