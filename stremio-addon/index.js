@@ -5,6 +5,10 @@
  * For Vercel: see api/addon.js
  */
 
+// Running locally means self-hosting, so serve filler data by default.
+// (Maintenance mode only exists for the public Vercel deployment.)
+process.env.MAINTENANCE_MODE ??= "false";
+
 const { serveHTTP } = require("stremio-addon-sdk");
 const builder = require("./lib/addon");
 

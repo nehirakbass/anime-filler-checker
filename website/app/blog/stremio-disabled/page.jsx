@@ -37,7 +37,7 @@ export default function StremioDisabled() {
 
       <div className="privacy-content">
         <h1>Stremio Addon — Disabled Indefinitely</h1>
-        <p className="subtitle">June 7, 2026</p>
+        <p className="subtitle">June 7, 2026 · Updated December 2, 2026</p>
 
         <h2>What happened?</h2>
         <p>
@@ -82,7 +82,7 @@ cd anime-filler-checker/stremio-addon
 npm install
 npm start`}</pre>
         <p>
-          The server starts on port <code>7000</code>. In Stremio:
+          The server starts on port <code>7000</code> with filler data enabled. In Stremio:
         </p>
         <ul>
           <li>Open <strong>Settings → Addons</strong></li>
@@ -118,17 +118,35 @@ npm start`}</pre>
           <li>
             Set <strong>Root Directory</strong> to <code>stremio-addon</code>
           </li>
-          <li>Click <strong>Deploy</strong> — no build command, no environment variables needed</li>
           <li>
-            In <code>stremio-addon/lib/addon.js</code>, set{' '}
-            <code>MAINTENANCE_MODE = false</code> in your fork before deploying so your instance
-            actually serves filler data
+            Under <strong>Environment Variables</strong>, add <code>MAINTENANCE_MODE</code> with the
+            value <code>false</code>. Without it your instance answers with the
+            &quot;🚧 ADDON DISABLED&quot; message instead of filler data
+          </li>
+          <li>Click <strong>Deploy</strong> (no build command needed)</li>
+          <li>
+            Already deployed before adding the variable? Open your project&apos;s{' '}
+            <strong>Deployments</strong> tab and <strong>Redeploy</strong> so it takes effect
           </li>
           <li>
             Install in Stremio using{' '}
             <code>https://your-project.vercel.app/manifest.json</code>
           </li>
         </ul>
+
+        <h2>Stuck on loading after clicking an episode?</h2>
+        <p>
+          Older copies of the addon fetched AnimeFillerList live on every click, with no timeout, so
+          a slow response left Stremio spinning forever. The current version answers from a
+          weekly-updated bundle and gives up after a few seconds if an upstream is slow. If you
+          forked the repo earlier, <strong>sync your fork</strong> on GitHub (or{' '}
+          <code>git pull</code> for a local copy) and redeploy.
+        </p>
+        <p>
+          The addon reads IMDb (<code>tt…</code>) and Kitsu (<code>kitsu:…</code>) IDs. Shows opened
+          from Cinemeta or the Anime Kitsu catalog work; catalogs that use other ID types won&apos;t
+          show filler badges.
+        </p>
 
         <h2>What about the public addon coming back?</h2>
         <p>

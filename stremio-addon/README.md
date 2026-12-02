@@ -23,10 +23,10 @@ A Stremio addon that detects filler, canon, mixed, and anime-canon episodes for 
 
 ## Installation
 
-### Install in Stremio (Hosted)
-1. Open Stremio → **Settings → Addons**
-2. Paste: `https://anime-filler-stremio.vercel.app/manifest.json`
-3. Click **Install**
+### Hosted version
+
+The public instance (`anime-filler-stremio.vercel.app`) is disabled indefinitely due to traffic costs —
+see [the announcement](https://animefillerchecker.com/blog/stremio-disabled). Self-host it with one of the options below.
 
 ### Local Development
 
@@ -45,7 +45,8 @@ The addon is configured for Vercel serverless deployment:
 1. Push to GitHub
 2. Import the `stremio-addon/` folder as a new Vercel project
 3. Set **Root Directory** to `stremio-addon`
-4. Deploy — no build command or environment variables needed
+4. Add the environment variable `MAINTENANCE_MODE=false` (otherwise every stream shows "🚧 ADDON DISABLED")
+5. Deploy — no build command needed
 
 The manifest URL will be: `https://your-project.vercel.app/manifest.json`
 
@@ -70,6 +71,7 @@ PORT=7000 npm start
 | Environment Variable | Default | Description |
 |---|---|---|
 | `PORT` | `7000` | Server port |
+| `MAINTENANCE_MODE` | `true` on Vercel, `false` with `npm start` | Set to `false` to serve filler data on your own deployment |
 
 ## Project Structure
 
