@@ -142,7 +142,12 @@ async function fetchFillerData(animeName) {
   };
 
   // 1. Completed-anime bundle — no network at all
-  const completedSlug = completedAnime[slug] ? slug : lookupBundle(completedAnime, animeName);
+  // A direct slug hit only counts if the stored title is the same show —
+  // some bundle entries sit under another show's slug (see scraper).
+  const direct = completedAnime[slug];
+  const directOk =
+    direct && similarity(normalizeName(direct.title), normalizeName(animeName)) >= 0.5;
+  const completedSlug = directOk ? slug : lookupBundle(completedAnime, animeName);
   if (completedSlug && completedAnime[completedSlug]) {
     return remember(bundleToRuntime(completedAnime[completedSlug]));
   }

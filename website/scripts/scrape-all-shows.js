@@ -79,6 +79,45 @@ function parseEpisodes(html) {
   return episodes.sort((a, b) => a.number - b.number);
 }
 
+function normalizeTitle(t) {
+  return t
+    .toLowerCase()
+    .replace(/\s*\([\s\S]*?\)\s*/g, "")
+    .replace(/\s*(filler list|episode list|filler guide)\s*$/i, "")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+/** Dice coefficient on character bigrams (same as the addon's matcher). */
+function similarity(a, b) {
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  const bigrams = new Map();
+  for (let i = 0; i < a.length - 1; i++) {
+    const bi = a.substring(i, i + 2);
+    bigrams.set(bi, (bigrams.get(bi) || 0) + 1);
+  }
+  let hits = 0;
+  for (let i = 0; i < b.length - 1; i++) {
+    const bi = b.substring(i, i + 2);
+    const count = bigrams.get(bi) || 0;
+    if (count > 0) {
+      bigrams.set(bi, count - 1);
+      hits++;
+    }
+  }
+  return (2 * hits) / (a.length + b.length - 2);
+}
+
+/**
+ * AFL has served one show's page under another show's URL (e.g. /shows/blue-lock
+ * returned "Black Clover Film"). Storing that under the requested slug gives
+ * users the wrong show's badges, so the page title must match the index title.
+ */
+function pageMatchesIndex(indexTitle, pageTitle) {
+  if (!indexTitle || !pageTitle) return true;
+  return similarity(normalizeTitle(indexTitle), normalizeTitle(pageTitle)) >= 0.5;
+}
+
 function extractTitle(html) {
   const m = html.match(/<h1[^>]*>\s*([\s\S]*?)\s*<\/h1>/i);
   return m ? m[1].replace(/<[^>]+>/g, "").trim() : null;
@@ -210,6 +249,14 @@ async function main() {
         const html = await res.text();
         const episodes = parseEpisodes(html);
         const showTitle = extractTitle(html) || title;
+
+        if (!pageMatchesIndex(title, showTitle)) {
+          console.log(`MISMATCH (page is "${showTitle}") — skipped`);
+          allShows.push({ slug, title });
+          failed++;
+          await delay(AFL_DELAY);
+          continue;
+        }
 
         allShows.push({ slug, title: showTitle });
 
@@ -347,7 +394,9 @@ async function main() {
   console.log(`${"═".repeat(50)}`);
 }
 
-main().catch((err) => {
+if (require.main !== module) {
+  module.exports = { extractShowLinks, parseEpisodes, extractTitle, pageMatchesIndex };
+} else main().catch((err) => {
   console.error("Fatal:", err);
   process.exit(1);
 });

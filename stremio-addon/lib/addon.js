@@ -13,7 +13,7 @@ const { fetchWithTimeout: fetch } = require("./http");
 
 // Stremio waits on every addon before it settles the stream list, so a
 // handler must always answer quickly — even when upstreams are slow.
-const HANDLER_DEADLINE_MS = 9000;
+const HANDLER_DEADLINE_MS = Number(process.env.AFC_HANDLER_DEADLINE_MS) || 9000;
 
 function withDeadline(label, emptyResult, handler) {
   return (args) => {

@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "scrape": "node scripts/scrape-anime.js",
-    "build:full": "node scripts/scrape-anime.js && next build"
+    "build:full": "node scripts/scrape-anime.js && next build",
+    "test": "node --test --test-timeout=20000 --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/*.test.mjs"
   },
   "dependencies": {
     "@vercel/analytics": "^2.0.1",
